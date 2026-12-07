@@ -1,6 +1,6 @@
 /** Saldo real da cota do GitHub: lê o que o `gh api rate_limit` devolveu. */
 import { execFile } from "node:child_process"
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 export interface QuotaResource {
@@ -72,6 +72,73 @@ export function writeQuota(dir: string, quota: Quota): void {
   const temporary = `${quotaPath(dir)}.tmp`
   writeFileSync(temporary, JSON.stringify(quota))
   renameSync(temporary, quotaPath(dir))
+}
+
+/** Uma amostra do saldo, para medir o consumo da conta ao longo do tempo. */
+export interface QuotaSample {
+  /** Instante da amostra, em ms. */
+  at: number
+  usedCore: number
+  usedGraphql: number
+  remainingCore: number
+  /** Quando a janela reinicia, em ms. Muda quando o contador zera. */
+  resetAt: number
+}
+
+export function historyPath(dir: string): string {
+  return join(dir, "quota.tsv")
+}
+
+/** Aceita linhas `at\tusedCore\tusedGraphql\tremainingCore\tresetAt` e ignora o resto. */
+export function parseQuotaHistory(text: string): QuotaSample[] {
+  const samples: QuotaSample[] = []
+  for (const line of text.split("\n")) {
+    if (line.trim() === "") continue
+    const parts = line.split("\t")
+    if (parts.length < 5) continue
+    const numbers = parts.slice(0, 5).map((part) => Number(part))
+    if (numbers.some((value) => !Number.isFinite(value) || value < 0)) continue
+    samples.push({
+      at: numbers[0] ?? 0,
+      usedCore: numbers[1] ?? 0,
+      usedGraphql: numbers[2] ?? 0,
+      remainingCore: numbers[3] ?? 0,
+      resetAt: numbers[4] ?? 0,
+    })
+  }
+  return samples
+}
+
+export function readQuotaHistory(dir: string, since: number): QuotaSample[] {
+  try {
+    const text = readFileSync(historyPath(dir), "utf8")
+    return parseQuotaHistory(text).filter((sample) => sample.at >= since)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Grava a amostra no histórico. Amostras seguidas com o mesmo `used` dentro de
+ * dez segundos são descartadas para o arquivo não crescer sem informação nova.
+ */
+export function appendQuotaHistory(dir: string, quota: Quota, now = Date.now()): boolean {
+  if (quota.error !== "" || quota.core.limit === 0) return false
+  const recent = readQuotaHistory(dir, now - 10_000)
+  const last = recent[recent.length - 1]
+  if (last !== undefined && last.usedCore === quota.core.used && last.resetAt === quota.core.resetAt) {
+    return false
+  }
+  mkdirSync(dir, { recursive: true })
+  const line = [
+    now,
+    quota.core.used,
+    quota.graphql?.used ?? 0,
+    quota.core.remaining,
+    quota.core.resetAt,
+  ].join("\t")
+  appendFileSync(historyPath(dir), `${line}\n`)
+  return true
 }
 
 /** O endpoint /rate_limit não desconta do core; o TTL evita ruído. */
