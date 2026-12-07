@@ -115,6 +115,7 @@ function deltaOf(
 
 export interface GapDiagnostics {
   logsTruncated?: boolean
+  logsError?: string
   historyError?: string
 }
 
@@ -126,6 +127,7 @@ export function computeGap(
   diagnostics: GapDiagnostics = {},
 ): Gap {
   const logsTruncated = diagnostics.logsTruncated === true
+  const logsError = diagnostics.logsError ?? ""
   const historyError = diagnostics.historyError ?? ""
   const empty: Gap = {
     windowMs,
@@ -173,7 +175,8 @@ export function computeGap(
   const to = last.at
   const shimRest = between(events, from, to, "rest")
   const shimGraphql = between(events, from, to, "graphql")
-  const minutes = Math.max(1, (to - from) / 60_000)
+  // Intervalo curto: sem o piso de um minuto, 30 s viraria 0 e a taxa sumiria.
+  const minutes = Math.max((to - from) / 60_000, 1 / 60)
 
   const notes: string[] = []
   if (core.resetGap || graphql.resetGap) {
@@ -184,6 +187,9 @@ export function computeGap(
   }
   if (logsTruncated) {
     notes.push("o log lido foi cortado: pode faltar comando e o 'sem explicação' ficar alto")
+  }
+  if (logsError !== "") {
+    notes.push(logsError)
   }
   if (historyError !== "") {
     notes.push(historyError)

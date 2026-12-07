@@ -87,6 +87,12 @@ test("reinício do GraphQL não contamina o REST", () => {
   assert.equal(gap.resetSeen, true)
 })
 
+test("intervalo curto não arredonda a taxa para zero", () => {
+  const gap = computeGap([sample(NOW - 30_000, 0), sample(NOW, 30)], [], NOW, HOUR)
+  assert.equal(gap.usedCore, 30)
+  assert.equal(gap.perMinute, 60)
+})
+
 test("uma amostra só não inventa consumo", () => {
   const gap = computeGap([sample(NOW, 400)], [call(NOW - 1000, "pr view")], NOW, HOUR)
   assert.equal(gap.usedCore, 0)

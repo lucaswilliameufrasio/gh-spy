@@ -1,10 +1,18 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync } from "node:fs"
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 
-import { appendQuotaHistory, parseQuotaHistory, parseRateLimit, readQuota, readQuotaHistory, writeQuota } from "../src/quota.ts"
+import {
+  appendQuotaHistory,
+  parseQuotaHistory,
+  parseRateLimit,
+  readQuota,
+  readQuotaHistory,
+  readQuotaHistoryResult,
+  writeQuota,
+} from "../src/quota.ts"
 
 const SAMPLE = JSON.stringify({
   resources: {
@@ -84,8 +92,19 @@ test("retenção rotaciona o histórico antigo sem reescrever linha", () => {
   const later = parseRateLimit(SAMPLE, 20_000)
   later.core.used = 3800
   assert.equal(appendQuotaHistory(dir, later, 10_000 + week + 1000), true)
-  assert.equal(readQuotaHistory(dir, 0).length, 1)
   assert.equal(existsSync(join(dir, "quota.tsv.1")), true)
+  // Leitura une o arquivo rotacionado e o atual; a retenção vale para a rotação.
+  assert.equal(readQuotaHistory(dir, 0).length, 2)
+})
+
+test("leitura do histórico inclui o arquivo rotacionado", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-ro-"))
+  const first = parseRateLimit(SAMPLE, 10_000)
+  assert.equal(appendQuotaHistory(dir, first, 10_000), true)
+  writeFileSync(join(dir, "quota.tsv.1"), "5\t50\t1\t4950\t50\t50\tgithub.com\n")
+  const result = readQuotaHistoryResult(dir, 0)
+  assert.equal(result.error, "")
+  assert.deepEqual(result.samples.map((sample) => sample.at), [5, 10_000])
 })
 
 test("append não grava amostra com erro", () => {

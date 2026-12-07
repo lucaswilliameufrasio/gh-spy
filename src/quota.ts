@@ -131,16 +131,29 @@ export function readQuotaHistory(dir: string, since: number): QuotaSample[] {
   return readQuotaHistoryResult(dir, since).samples
 }
 
-/** Diferencia "sem amostra" de "não consegui ler o histórico". */
+/**
+ * Lê o histórico atual e o rotacionado, porque uma janela longa pode atravessar
+ * a rotação. Diferencia "sem amostra" de "não consegui ler".
+ */
 export function readQuotaHistoryResult(dir: string, since: number): { samples: QuotaSample[]; error: string } {
-  const path = historyPath(dir)
-  try {
-    const text = readFileSync(path, "utf8")
-    return { samples: parseQuotaHistory(text).filter((sample) => sample.at >= since), error: "" }
-  } catch (error) {
-    if ((error as { code?: string }).code === "ENOENT") return { samples: [], error: "" }
-    return { samples: [], error: `não consegui ler ${path}: ${(error as Error).message}` }
+  const samples: QuotaSample[] = []
+  const seen = new Set<number>()
+  for (const path of [`${historyPath(dir)}.1`, historyPath(dir)]) {
+    let text: string
+    try {
+      text = readFileSync(path, "utf8")
+    } catch (error) {
+      if ((error as { code?: string }).code === "ENOENT") continue
+      return { samples: samples.sort((a, b) => a.at - b.at), error: `não consegui ler ${path}: ${(error as Error).message}` }
+    }
+    for (const sample of parseQuotaHistory(text)) {
+      if (sample.at < since || seen.has(sample.at)) continue
+      seen.add(sample.at)
+      samples.push(sample)
+    }
   }
+  samples.sort((a, b) => a.at - b.at)
+  return { samples, error: "" }
 }
 
 /** Lê só o fim do arquivo: a última amostra basta para decidir se vale gravar. */
@@ -189,6 +202,7 @@ export function appendQuotaHistory(dir: string, quota: Quota, now = Date.now()):
     resetGraphql: quota.graphql?.resetAt ?? quota.core.resetAt,
     host: currentHost(),
   }
+  rotateQuotaHistory(dir, now)
   const last = lastQuotaSample(dir)
   if (
     last !== null &&
@@ -201,7 +215,6 @@ export function appendQuotaHistory(dir: string, quota: Quota, now = Date.now()):
     return false
   }
   mkdirSync(dir, { recursive: true })
-  rotateQuotaHistory(dir, now)
   appendFileSync(historyPath(dir), `${sampleLine(sample)}\n`)
   return true
 }

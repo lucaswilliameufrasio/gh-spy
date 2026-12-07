@@ -78,6 +78,7 @@ if (process.argv[2] === "mcp") {
     const history = readQuotaHistoryResult(dir, now - windowMs)
     const gap = computeGap(history.samples, events.events, now, windowMs, {
       logsTruncated: events.truncated,
+      logsError: events.error,
       historyError: history.error,
     })
     console.log(renderGap(gap, now))
