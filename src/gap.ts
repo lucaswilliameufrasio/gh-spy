@@ -39,6 +39,8 @@ export interface Gap {
   resetGap: boolean
   /** O log lido pode ter sido cortado e faltar comandos. */
   logsTruncated: boolean
+  /** O histórico não pôde ser lido; o vazio abaixo não significa "sem consumo". */
+  historyError: string
   /** Hosts diferentes nas amostras: os contadores não são comparáveis. */
   hostsMixed: boolean
   callers: GapCaller[]
@@ -51,7 +53,8 @@ const FUTURE_SLACK = 60_000
 function between(events: readonly CallEvent[], from: number, to: number, cost: "rest" | "graphql"): number {
   let total = 0
   for (const event of events) {
-    if (event.at < from || event.at > to + FUTURE_SLACK) continue
+    // Fim estrito: comando depois da última amostra ainda não entrou no contador.
+    if (event.at < from || event.at > to) continue
     if (costOf(event.command) === cost) total += 1
   }
   return total
@@ -60,7 +63,7 @@ function between(events: readonly CallEvent[], from: number, to: number, cost: "
 function callersBetween(events: readonly CallEvent[], from: number, to: number): GapCaller[] {
   const map = new Map<string, GapCaller>()
   for (const event of events) {
-    if (event.at < from || event.at > to + FUTURE_SLACK) continue
+    if (event.at < from || event.at > to) continue
     const key = `${event.session}\t${event.root}\t${event.cwd}`
     const current = map.get(key)
     const rest = costOf(event.command) === "rest" ? 1 : 0
@@ -110,13 +113,20 @@ function deltaOf(
   return { used, resetSeen, resetGap }
 }
 
+export interface GapDiagnostics {
+  logsTruncated?: boolean
+  historyError?: string
+}
+
 export function computeGap(
   samples: readonly QuotaSample[],
   events: readonly CallEvent[],
   now: number,
   windowMs: number,
-  logsTruncated = false,
+  diagnostics: GapDiagnostics = {},
 ): Gap {
+  const logsTruncated = diagnostics.logsTruncated === true
+  const historyError = diagnostics.historyError ?? ""
   const empty: Gap = {
     windowMs,
     samples: 0,
@@ -131,6 +141,7 @@ export function computeGap(
     resetSeen: false,
     resetGap: false,
     logsTruncated,
+    historyError,
     hostsMixed: false,
     callers: [],
     note: "sem amostras do /rate_limit nesta janela: rode `gh-spy sample` num timer",
@@ -174,6 +185,9 @@ export function computeGap(
   if (logsTruncated) {
     notes.push("o log lido foi cortado: pode faltar comando e o 'sem explicação' ficar alto")
   }
+  if (historyError !== "") {
+    notes.push(historyError)
+  }
 
   return {
     windowMs,
@@ -189,6 +203,7 @@ export function computeGap(
     resetSeen: core.resetSeen || graphql.resetSeen,
     resetGap: core.resetGap || graphql.resetGap,
     logsTruncated,
+    historyError,
     hostsMixed,
     callers: callersBetween(events, from, to),
     note: notes.join("; "),

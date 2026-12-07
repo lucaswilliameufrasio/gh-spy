@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtempSync } from "node:fs"
+import { existsSync, mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -76,8 +76,8 @@ test("mudança só no GraphQL gera amostra nova", () => {
   assert.equal(readQuotaHistory(dir, 0).length, 2)
 })
 
-test("retenção descarta amostra fora da janela de sete dias", () => {
-  const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-trim-"))
+test("retenção rotaciona o histórico antigo sem reescrever linha", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-rotate-"))
   const quota = parseRateLimit(SAMPLE, 10_000)
   const week = 7 * 24 * 60 * 60 * 1000
   assert.equal(appendQuotaHistory(dir, quota, 10_000), true)
@@ -85,6 +85,7 @@ test("retenção descarta amostra fora da janela de sete dias", () => {
   later.core.used = 3800
   assert.equal(appendQuotaHistory(dir, later, 10_000 + week + 1000), true)
   assert.equal(readQuotaHistory(dir, 0).length, 1)
+  assert.equal(existsSync(join(dir, "quota.tsv.1")), true)
 })
 
 test("append não grava amostra com erro", () => {

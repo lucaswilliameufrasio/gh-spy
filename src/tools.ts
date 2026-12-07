@@ -5,7 +5,7 @@ import { costOf } from "./cost.ts"
 import { computeGap } from "./gap.ts"
 import type { McpTool } from "./mcp.ts"
 import { clock, groupCalls } from "./model.ts"
-import { appendQuotaHistory, probeQuota, readQuota, readQuotaHistory, writeQuota } from "./quota.ts"
+import { appendQuotaHistory, probeQuota, readQuota, readQuotaHistoryResult, writeQuota } from "./quota.ts"
 
 const WINDOWS: Record<string, number> = {
   "10m": 600_000,
@@ -153,13 +153,11 @@ export function ghSpyTools(dir: string): McpTool[] {
           appendQuotaHistory(dir, quota)
         }
         const events = readEvents(dir, now)
-        const gap = computeGap(
-          readQuotaHistory(dir, now - 3_600_000),
-          events.events,
-          now,
-          3_600_000,
-          events.truncated,
-        )
+        const history = readQuotaHistoryResult(dir, now - 3_600_000)
+        const gap = computeGap(history.samples, events.events, now, 3_600_000, {
+          logsTruncated: events.truncated,
+          historyError: history.error,
+        })
         return { ...quota, cached: quota === cached, gap }
       },
     },

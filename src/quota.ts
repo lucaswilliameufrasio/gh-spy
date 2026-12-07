@@ -89,9 +89,9 @@ export interface QuotaSample {
   host: string
 }
 
-/** Retenção do histórico: sete dias ou 200 mil linhas, o que vier primeiro. */
+/** Retenção e tamanho: o arquivo rotaciona em vez de ser reescrito. */
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000
-const MAX_LINES = 200_000
+const MAX_BYTES = 4 * 1024 * 1024
 const TAIL_BYTES = 8 * 1024
 
 export function historyPath(dir: string): string {
@@ -128,11 +128,18 @@ export function parseQuotaHistory(text: string): QuotaSample[] {
 }
 
 export function readQuotaHistory(dir: string, since: number): QuotaSample[] {
+  return readQuotaHistoryResult(dir, since).samples
+}
+
+/** Diferencia "sem amostra" de "não consegui ler o histórico". */
+export function readQuotaHistoryResult(dir: string, since: number): { samples: QuotaSample[]; error: string } {
+  const path = historyPath(dir)
   try {
-    const text = readFileSync(historyPath(dir), "utf8")
-    return parseQuotaHistory(text).filter((sample) => sample.at >= since)
-  } catch {
-    return []
+    const text = readFileSync(path, "utf8")
+    return { samples: parseQuotaHistory(text).filter((sample) => sample.at >= since), error: "" }
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return { samples: [], error: "" }
+    return { samples: [], error: `não consegui ler ${path}: ${(error as Error).message}` }
   }
 }
 
@@ -194,33 +201,40 @@ export function appendQuotaHistory(dir: string, quota: Quota, now = Date.now()):
     return false
   }
   mkdirSync(dir, { recursive: true })
+  rotateQuotaHistory(dir, now)
   appendFileSync(historyPath(dir), `${sampleLine(sample)}\n`)
-  trimQuotaHistory(dir, now)
   return true
 }
 
-/** Descarta o que passou da retenção, reescrevendo o arquivo de forma atômica. */
-export function trimQuotaHistory(dir: string, now: number): number {
-  let text: string
+/**
+ * Rotaciona o histórico para `quota.tsv.1` quando ele passa do tamanho ou da
+ * retenção. `rename` é atômico: nenhuma linha é reescrita, então um append
+ * concorrente cai no arquivo antigo em vez de ser perdido. O arquivo anterior é
+ * substituído na próxima rotação, o que limita o total a cerca do dobro.
+ */
+export function rotateQuotaHistory(dir: string, now: number): boolean {
+  let size: number
   try {
-    text = readFileSync(historyPath(dir), "utf8")
+    size = statSync(historyPath(dir)).size
   } catch {
-    return 0
+    return false
   }
-  const lines = text.split("\n").filter((line) => line.trim() !== "")
-  let samples = parseQuotaHistory(text)
-  const oldest = samples[0]
-  const tooOld = oldest !== undefined && now - oldest.at > KEEP_MS
-  const tooMany = lines.length > MAX_LINES
-  if (!tooOld && !tooMany) return 0
-
-  samples = samples.filter((sample) => now - sample.at <= KEEP_MS)
-  if (samples.length > MAX_LINES) samples = samples.slice(samples.length - MAX_LINES)
-  if (samples.length === lines.length) return 0
-  const temporary = `${historyPath(dir)}.trim`
-  writeFileSync(temporary, samples.length === 0 ? "" : `${samples.map(sampleLine).join("\n")}\n`)
-  renameSync(temporary, historyPath(dir))
-  return lines.length - samples.length
+  const oldest = (() => {
+    try {
+      const text = readFileSync(historyPath(dir), "utf8")
+      return parseQuotaHistory(text)[0]
+    } catch {
+      return undefined
+    }
+  })()
+  const expired = oldest !== undefined && now - oldest.at > KEEP_MS
+  if (size <= MAX_BYTES && !expired) return false
+  try {
+    renameSync(historyPath(dir), `${historyPath(dir)}.1`)
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** O endpoint /rate_limit não desconta do core; o TTL evita ruído. */

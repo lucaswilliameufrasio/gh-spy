@@ -46,6 +46,7 @@ test("comando fora do intervalo medido não abate o que não tem explicação", 
   const to = NOW - 10_000
   const events = [call(from - 5000, "pr create"), call(from + 1000, "pr create"), call(to + 5000, "pr create")]
   const gap = computeGap([sample(from, 0), sample(to, 10)], events, NOW, HOUR)
+  // O comando depois da última amostra ainda não está no contador.
   assert.equal(gap.shimRest, 1)
   assert.equal(gap.unattributedMax, 9)
 })
@@ -66,7 +67,8 @@ test("reinício do REST zera a contagem anterior e marca o mínimo", () => {
   )
   assert.equal(gap.resetSeen, true)
   assert.equal(gap.resetGap, true)
-  assert.equal(gap.usedCore, 7)
+  // O consumo anterior ao reinício não é observável: 90 antes + 7 depois.
+  assert.equal(gap.usedCore, 97)
   assert.match(gap.note, /reiniciou/)
 })
 
@@ -110,7 +112,7 @@ test("hosts diferentes avisam que os contadores não são comparáveis", () => {
 })
 
 test("log truncado entra no aviso do relatório", () => {
-  const gap = computeGap([sample(NOW - 1000, 10), sample(NOW, 20)], [], NOW, HOUR, true)
+  const gap = computeGap([sample(NOW - 1000, 10), sample(NOW, 20)], [], NOW, HOUR, { logsTruncated: true })
   assert.equal(gap.logsTruncated, true)
   assert.match(gap.note, /cortado/)
 })

@@ -5,7 +5,7 @@ import { createGhSpy } from "./app.ts"
 import { computeGap, type Gap } from "./gap.ts"
 import { defaultLogDir, readEvents } from "./logs.ts"
 import { serveMcp } from "./mcp.ts"
-import { appendQuotaHistory, probeQuota, readQuota, readQuotaHistory, writeQuota } from "./quota.ts"
+import { appendQuotaHistory, probeQuota, readQuota, readQuotaHistoryResult, writeQuota } from "./quota.ts"
 import { ghSpyTools } from "./tools.ts"
 
 function minutesArg(): number {
@@ -26,7 +26,7 @@ function renderGap(gap: Gap, now: number): string {
     `gh-spy gap ${window} · ${gap.samples} amostra(s) entre ${new Date(gap.from).toISOString()} e ${new Date(gap.to).toISOString()}`,
     `conta: ${gap.usedCore} REST (${gap.perMinute}/min) · ${gap.usedGraphql} GraphQL`,
     `shim:  ${gap.shimRest} REST · ${gap.shimGraphql} GraphQL`,
-    `no máximo ${gap.unattributedMax} REST (${share}%) sem explicação — cada comando registrado custa uma unidade ou mais`,
+    `${gap.resetGap ? "pelo menos" : "aproximadamente"} ${gap.unattributedMax} REST (${share}%) sem explicação — cada comando registrado custa uma unidade ou mais`,
   ]
   if (gap.callers.length > 0) {
     lines.push("quem passou pelo shim:")
@@ -75,7 +75,11 @@ if (process.argv[2] === "mcp") {
       appendQuotaHistory(dir, quota)
     }
     const events = readEvents(dir, now)
-    const gap = computeGap(readQuotaHistory(dir, now - windowMs), events.events, now, windowMs, events.truncated)
+    const history = readQuotaHistoryResult(dir, now - windowMs)
+    const gap = computeGap(history.samples, events.events, now, windowMs, {
+      logsTruncated: events.truncated,
+      historyError: history.error,
+    })
     console.log(renderGap(gap, now))
     if (events.error !== "") console.error(`gh-spy gap: ${events.error}`)
   })
