@@ -2,9 +2,10 @@
 import { readEvents } from "./logs.ts"
 import { canSpend, limitsPath, readLimits } from "./budget.ts"
 import { costOf } from "./cost.ts"
+import { computeGap } from "./gap.ts"
 import type { McpTool } from "./mcp.ts"
 import { clock, groupCalls } from "./model.ts"
-import { probeQuota, readQuota, writeQuota } from "./quota.ts"
+import { appendQuotaHistory, probeQuota, readQuota, readQuotaHistoryResult, writeQuota } from "./quota.ts"
 
 const WINDOWS: Record<string, number> = {
   "10m": 600_000,
@@ -136,7 +137,7 @@ export function ghSpyTools(dir: string): McpTool[] {
     {
       name: "get_quota",
       description:
-        "Saldo da cota do GitHub (core e GraphQL) e quando reinicia. Usa cache de 5 min; com `fresh` consulta a API (não desconta do core).",
+        "Saldo da cota do GitHub (core e GraphQL), quando reinicia e quanto do consumo da última hora nenhum comando registrado explica. Usa cache de 5 min; com `fresh` consulta a API (não desconta do core).",
       readOnly: true,
       inputSchema: {
         type: "object",
@@ -146,10 +147,19 @@ export function ghSpyTools(dir: string): McpTool[] {
       run: async (args) => {
         const now = Date.now()
         const cached = readQuota(dir, now)
-        if (cached !== null && args["fresh"] !== true) return { ...cached, cached: true }
-        const quota = await probeQuota()
-        writeQuota(dir, quota)
-        return { ...quota, cached: false }
+        const quota = cached !== null && args["fresh"] !== true ? cached : await probeQuota()
+        if (quota !== cached) {
+          writeQuota(dir, quota)
+          appendQuotaHistory(dir, quota)
+        }
+        const events = readEvents(dir, now)
+        const history = readQuotaHistoryResult(dir, now - 3_600_000)
+        const gap = computeGap(history.samples, events.events, now, 3_600_000, {
+          logsTruncated: events.truncated,
+          logsError: events.error,
+          historyError: history.error,
+        })
+        return { ...quota, cached: quota === cached, gap }
       },
     },
   ]

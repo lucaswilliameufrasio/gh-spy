@@ -11,7 +11,7 @@
     "dev": "node src/main.ts",
     "build": "scriptc build src/main.ts -o gh-spy-bin",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/model.test.ts test/app.test.ts test/quota.test.ts test/budget.test.ts test/cost.test.ts"
+    "test": "node --test test/*.test.ts"
   },
   "dependencies": {
     "tui": "^0.2.1"

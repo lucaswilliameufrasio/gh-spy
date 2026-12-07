@@ -80,6 +80,32 @@ O painel também lê o formato antigo `calls.log`
 (`HH:MM:SS \t comando \t origem`), então dados de um shim anterior continuam
 aparecendo.
 
+## Consumo da conta e o que não tem explicação
+
+O shim vê as chamadas de shell, não o consumo real da conta. Para medir a
+diferença:
+
+```sh
+gh-spy sample              # grava uma amostra do /rate_limit em quota.tsv
+gh-spy gap --minutes=60    # compara a conta com o que passou pelo shim
+```
+
+Num timer (`*/1 * * * * gh-spy sample`), o histórico delimita o período. O
+`gap` mostra o intervalo realmente medido, o consumo da conta, o que o shim
+registrou e quanto **não tem explicação**.
+
+Limitações conhecidas:
+
+- o custo por comando é estimado pela classificação REST/GraphQL, então o
+  número é aproximado: uma chamada REST que o shim classificou de outro jeito
+  aparece como não explicada;
+- o instante do shim é o da chamada, não o da resposta da API; comandos na
+  borda da janela podem cair de um lado ou do outro;
+- amostras identificam o host, não a conta. Trocou de conta no mesmo host?
+  apague `quota.tsv` e `quota.tsv.1`;
+- o histórico guarda sete dias: ao passar disso, rotaciona para `quota.tsv.1`,
+  que não é lido como passado — a leitura usa o arquivo atual e o rotacionado.
+
 ## MCP
 
 `gh-spy mcp` sobe um servidor MCP em stdin/stdout, só leitura, sem abrir o
