@@ -82,7 +82,10 @@ if (process.argv[2] === "mcp") {
       historyError: history.error,
     })
     console.log(renderGap(gap, now))
-    if (events.error !== "") console.error(`gh-spy gap: ${events.error}`)
+    if (events.error !== "" || history.error !== "") {
+      if (events.error !== "") console.error(`gh-spy gap: ${events.error}`)
+      process.exitCode = 1
+    }
   })
 } else {
   const dir = defaultLogDir()

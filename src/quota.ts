@@ -104,6 +104,7 @@ const KEEP_MS = 7 * 24 * 60 * 60 * 1000
 const MAX_BYTES = 4 * 1024 * 1024
 /** Mesmo sem mudança, grava no máximo uma amostra a cada 30 s. */
 const HEARTBEAT_MS = 30_000
+const LOCK_STALE_MS = 30_000
 const TAIL_BYTES = 8 * 1024
 
 export function historyPath(dir: string): string {
@@ -245,25 +246,13 @@ export function rotateQuotaHistory(dir: string, now: number): boolean {
   } catch {
     return false
   }
-  const oldest = (() => {
-    try {
-      const text = readFileSync(historyPath(dir), "utf8")
-      return parseQuotaHistory(text)[0]
-    } catch {
-      return undefined
-    }
-  })()
-  const expired = oldest !== undefined && now - oldest.at > KEEP_MS
-  if (size <= MAX_BYTES && !expired) return false
+  if (!needsRotation(dir, size, now)) return false
   const lock = `${historyPath(dir)}.lock`
+  if (!takeLock(lock, now)) return false
   try {
-    const fd = openSync(lock, "wx")
-    closeSync(fd)
-  } catch {
-    // Outro processo está rotacionando agora; a próxima amostra tenta de novo.
-    return false
-  }
-  try {
+    // Outro processo pode ter rotacionado entre a leitura e o lock.
+    const current = statSync(historyPath(dir)).size
+    if (!needsRotation(dir, current, now)) return false
     renameSync(historyPath(dir), `${historyPath(dir)}.1`)
     return true
   } catch {
@@ -274,6 +263,37 @@ export function rotateQuotaHistory(dir: string, now: number): boolean {
     } catch {
       // Sem lock para remover: nada a fazer.
     }
+  }
+}
+
+function needsRotation(dir: string, size: number, now: number): boolean {
+  if (size > MAX_BYTES) return true
+  try {
+    const oldest = parseQuotaHistory(readFileSync(historyPath(dir), "utf8"))[0]
+    return oldest !== undefined && now - oldest.at > KEEP_MS
+  } catch {
+    return false
+  }
+}
+
+/** Lock com prazo: um processo morto não trava a rotação para sempre. */
+function takeLock(lock: string, now: number): boolean {
+  try {
+    const fd = openSync(lock, "wx")
+    closeSync(fd)
+    return true
+  } catch {
+    try {
+      if (now - statSync(lock).mtimeMs > LOCK_STALE_MS) {
+        unlinkSync(lock)
+        const fd = openSync(lock, "wx")
+        closeSync(fd)
+        return true
+      }
+    } catch {
+      return false
+    }
+    return false
   }
 }
 

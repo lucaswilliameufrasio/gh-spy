@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -11,6 +11,7 @@ import {
   readQuota,
   readQuotaHistory,
   readQuotaHistoryResult,
+  rotateQuotaHistory,
   writeQuota,
 } from "../src/quota.ts"
 
@@ -114,6 +115,21 @@ test("sem mudança, ainda grava uma amostra de tempos em tempos", () => {
   assert.equal(appendQuotaHistory(dir, quota, 20_000), false)
   assert.equal(appendQuotaHistory(dir, quota, 45_000), true)
   assert.equal(readQuotaHistory(dir, 0).length, 2)
+})
+
+test("rotação espera o lock de outro processo e vence lock velho", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-lock-"))
+  const now = Date.now()
+  const old = now - 8 * 24 * 60 * 60 * 1000
+  writeFileSync(join(dir, "quota.tsv"), `${old}\t10\t0\t4990\t1\t1\tgithub.com\n`)
+  const lock = join(dir, "quota.tsv.lock")
+
+  writeFileSync(lock, "x")
+  assert.equal(rotateQuotaHistory(dir, now), false)
+
+  utimesSync(lock, new Date(now - 120_000), new Date(now - 120_000))
+  assert.equal(rotateQuotaHistory(dir, now), true)
+  assert.equal(existsSync(join(dir, "quota.tsv.1")), true)
 })
 
 test("append não grava amostra com erro", () => {
