@@ -194,6 +194,19 @@ export function computeGap(
   }
   if (hostsMixed) {
     notes.push("amostras de hosts diferentes: os contadores não são comparáveis")
+    return {
+      ...empty,
+      samples: inWindow.length,
+      from,
+      to,
+      shimRest,
+      shimGraphql,
+      logsTruncated,
+      historyError,
+      hostsMixed: true,
+      callers: [],
+      note: notes.join("; "),
+    }
   }
   if (logsTruncated) {
     notes.push("o log lido foi cortado: pode faltar comando e o 'sem explicação' ficar alto")
