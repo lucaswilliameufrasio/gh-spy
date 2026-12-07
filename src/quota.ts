@@ -1,6 +1,16 @@
 /** Saldo real da cota do GitHub: lê o que o `gh api rate_limit` devolveu. */
 import { execFile } from "node:child_process"
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
+import {
+  appendFileSync,
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 
 export interface QuotaResource {
@@ -92,6 +102,8 @@ export interface QuotaSample {
 /** Retenção e tamanho: o arquivo rotaciona em vez de ser reescrito. */
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000
 const MAX_BYTES = 4 * 1024 * 1024
+/** Mesmo sem mudança, grava no máximo uma amostra a cada 30 s. */
+const HEARTBEAT_MS = 30_000
 const TAIL_BYTES = 8 * 1024
 
 export function historyPath(dir: string): string {
@@ -206,6 +218,7 @@ export function appendQuotaHistory(dir: string, quota: Quota, now = Date.now()):
   const last = lastQuotaSample(dir)
   if (
     last !== null &&
+    now - last.at < HEARTBEAT_MS &&
     last.usedCore === sample.usedCore &&
     last.usedGraphql === sample.usedGraphql &&
     last.resetCore === sample.resetCore &&
@@ -242,11 +255,25 @@ export function rotateQuotaHistory(dir: string, now: number): boolean {
   })()
   const expired = oldest !== undefined && now - oldest.at > KEEP_MS
   if (size <= MAX_BYTES && !expired) return false
+  const lock = `${historyPath(dir)}.lock`
+  try {
+    const fd = openSync(lock, "wx")
+    closeSync(fd)
+  } catch {
+    // Outro processo está rotacionando agora; a próxima amostra tenta de novo.
+    return false
+  }
   try {
     renameSync(historyPath(dir), `${historyPath(dir)}.1`)
     return true
   } catch {
     return false
+  } finally {
+    try {
+      unlinkSync(lock)
+    } catch {
+      // Sem lock para remover: nada a fazer.
+    }
   }
 }
 

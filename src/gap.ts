@@ -129,6 +129,17 @@ export function computeGap(
   const logsTruncated = diagnostics.logsTruncated === true
   const logsError = diagnostics.logsError ?? ""
   const historyError = diagnostics.historyError ?? ""
+  const notes: string[] = []
+  if (logsTruncated) {
+    notes.push("o log lido foi cortado: pode faltar comando e o 'sem explicação' ficar alto")
+  }
+  if (logsError !== "") {
+    notes.push(logsError)
+  }
+  if (historyError !== "") {
+    notes.push(historyError)
+  }
+
   const empty: Gap = {
     windowMs,
     samples: 0,
@@ -146,7 +157,7 @@ export function computeGap(
     historyError,
     hostsMixed: false,
     callers: [],
-    note: "sem amostras do /rate_limit nesta janela: rode `gh-spy sample` num timer",
+    note: notes.length === 0 ? "sem amostras do /rate_limit nesta janela: rode `gh-spy sample` num timer" : notes.join("; "),
   }
 
   const since = now - windowMs
@@ -163,7 +174,7 @@ export function computeGap(
       from: first.at,
       to: first.at,
       callers: callersBetween(events, first.at, first.at),
-      note: "uma amostra só: a diferença precisa de duas para aparecer",
+      note: [...notes, "uma amostra só: a diferença precisa de duas para aparecer"].join("; "),
     }
   }
 
@@ -178,7 +189,6 @@ export function computeGap(
   // Intervalo curto: sem o piso de um minuto, 30 s viraria 0 e a taxa sumiria.
   const minutes = Math.max((to - from) / 60_000, 1 / 60)
 
-  const notes: string[] = []
   if (core.resetGap || graphql.resetGap) {
     notes.push("o contador reiniciou na janela: o consumo anterior ao reinício não entra na soma")
   }

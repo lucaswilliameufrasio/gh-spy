@@ -107,6 +107,15 @@ test("leitura do histórico inclui o arquivo rotacionado", () => {
   assert.deepEqual(result.samples.map((sample) => sample.at), [5, 10_000])
 })
 
+test("sem mudança, ainda grava uma amostra de tempos em tempos", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-heartbeat-"))
+  const quota = parseRateLimit(SAMPLE, 10_000)
+  assert.equal(appendQuotaHistory(dir, quota, 10_000), true)
+  assert.equal(appendQuotaHistory(dir, quota, 20_000), false)
+  assert.equal(appendQuotaHistory(dir, quota, 45_000), true)
+  assert.equal(readQuotaHistory(dir, 0).length, 2)
+})
+
 test("append não grava amostra com erro", () => {
   const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-erro-"))
   const quota = parseRateLimit("{", 10_000)
