@@ -60,7 +60,7 @@ export function createGhSpy(options: GhSpyOptions): AppOptions {
   const onQuit = options.onQuit ?? (() => process.exit(0))
   const onRefreshQuota = options.onRefreshQuota ?? (() => {})
 
-  let data: SpyData = { events: [], sources: [], error: "" }
+  let data: SpyData = { events: [], sources: [], error: "", truncated: false }
   let loadedAt = 0
   let windowMs = 3_600_000
   let mode: Mode = "list"
@@ -73,7 +73,7 @@ export function createGhSpy(options: GhSpyOptions): AppOptions {
     try {
       data = options.load()
     } catch (error) {
-      data = { events: [], sources: [], error: (error as Error).message }
+      data = { events: [], sources: [], error: (error as Error).message, truncated: false }
     }
     loadedAt = now()
   }

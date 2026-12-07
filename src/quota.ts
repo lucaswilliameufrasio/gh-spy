@@ -1,6 +1,6 @@
 /** Saldo real da cota do GitHub: lê o que o `gh api rate_limit` devolveu. */
 import { execFile } from "node:child_process"
-import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs"
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 export interface QuotaResource {
@@ -81,29 +81,47 @@ export interface QuotaSample {
   usedCore: number
   usedGraphql: number
   remainingCore: number
-  /** Quando a janela reinicia, em ms. Muda quando o contador zera. */
-  resetAt: number
+  /** Reinício da janela REST. Muda quando o contador REST zera. */
+  resetCore: number
+  /** Reinício da janela GraphQL; independente do REST. */
+  resetGraphql: number
+  /** Host da API consultada (`GH_HOST`, `github.com` por padrão). */
+  host: string
 }
+
+/** Retenção do histórico: sete dias ou 200 mil linhas, o que vier primeiro. */
+const KEEP_MS = 7 * 24 * 60 * 60 * 1000
+const MAX_LINES = 200_000
+const TAIL_BYTES = 8 * 1024
 
 export function historyPath(dir: string): string {
   return join(dir, "quota.tsv")
 }
 
-/** Aceita linhas `at\tusedCore\tusedGraphql\tremainingCore\tresetAt` e ignora o resto. */
+/**
+ * Aceita linhas `at\tusedCore\tusedGraphql\tremainingCore\tresetCore[\tresetGraphql\t host]`.
+ * Linhas antigas de cinco colunas continuam válidas: o reset do GraphQL assume o
+ * do core e o host fica vazio.
+ */
 export function parseQuotaHistory(text: string): QuotaSample[] {
   const samples: QuotaSample[] = []
   for (const line of text.split("\n")) {
     if (line.trim() === "") continue
     const parts = line.split("\t")
     if (parts.length < 5) continue
-    const numbers = parts.slice(0, 5).map((part) => Number(part))
-    if (numbers.some((value) => !Number.isFinite(value) || value < 0)) continue
+    const numbers = parts.slice(0, 6).map((part) => Number(part))
+    const fixed = numbers.slice(0, 5)
+    if (fixed.some((value) => !Number.isFinite(value) || value < 0)) continue
+    const resetCore = fixed[4] ?? 0
+    const resetGraphql = parts.length >= 6 && Number.isFinite(numbers[5]) ? (numbers[5] ?? resetCore) : resetCore
     samples.push({
-      at: numbers[0] ?? 0,
-      usedCore: numbers[1] ?? 0,
-      usedGraphql: numbers[2] ?? 0,
-      remainingCore: numbers[3] ?? 0,
-      resetAt: numbers[4] ?? 0,
+      at: fixed[0] ?? 0,
+      usedCore: fixed[1] ?? 0,
+      usedGraphql: fixed[2] ?? 0,
+      remainingCore: fixed[3] ?? 0,
+      resetCore,
+      resetGraphql,
+      host: parts[6]?.trim() ?? "",
     })
   }
   return samples
@@ -118,27 +136,91 @@ export function readQuotaHistory(dir: string, since: number): QuotaSample[] {
   }
 }
 
+/** Lê só o fim do arquivo: a última amostra basta para decidir se vale gravar. */
+export function lastQuotaSample(dir: string): QuotaSample | null {
+  try {
+    const size = statSync(historyPath(dir)).size
+    const start = Math.max(0, size - TAIL_BYTES)
+    const text = readFileSync(historyPath(dir), "utf8")
+    const tail = start === 0 ? text : text.slice(start)
+    const body = start === 0 ? tail : tail.slice(tail.indexOf("\n") + 1)
+    const samples = parseQuotaHistory(body)
+    return samples[samples.length - 1] ?? null
+  } catch {
+    return null
+  }
+}
+
+function currentHost(): string {
+  return (process.env.GH_HOST ?? "github.com").trim() || "github.com"
+}
+
+function sampleLine(sample: QuotaSample): string {
+  return [
+    sample.at,
+    sample.usedCore,
+    sample.usedGraphql,
+    sample.remainingCore,
+    sample.resetCore,
+    sample.resetGraphql,
+    sample.host,
+  ].join("\t")
+}
+
 /**
- * Grava a amostra no histórico. Amostras seguidas com o mesmo `used` dentro de
- * dez segundos são descartadas para o arquivo não crescer sem informação nova.
+ * Grava a amostra no histórico. Uma amostra idêntica à última (contadores e
+ * reinícios) é descartada: sem mudança não há informação nova.
  */
 export function appendQuotaHistory(dir: string, quota: Quota, now = Date.now()): boolean {
   if (quota.error !== "" || quota.core.limit === 0) return false
-  const recent = readQuotaHistory(dir, now - 10_000)
-  const last = recent[recent.length - 1]
-  if (last !== undefined && last.usedCore === quota.core.used && last.resetAt === quota.core.resetAt) {
+  const sample: QuotaSample = {
+    at: now,
+    usedCore: quota.core.used,
+    usedGraphql: quota.graphql?.used ?? 0,
+    remainingCore: quota.core.remaining,
+    resetCore: quota.core.resetAt,
+    resetGraphql: quota.graphql?.resetAt ?? quota.core.resetAt,
+    host: currentHost(),
+  }
+  const last = lastQuotaSample(dir)
+  if (
+    last !== null &&
+    last.usedCore === sample.usedCore &&
+    last.usedGraphql === sample.usedGraphql &&
+    last.resetCore === sample.resetCore &&
+    last.resetGraphql === sample.resetGraphql &&
+    last.host === sample.host
+  ) {
     return false
   }
   mkdirSync(dir, { recursive: true })
-  const line = [
-    now,
-    quota.core.used,
-    quota.graphql?.used ?? 0,
-    quota.core.remaining,
-    quota.core.resetAt,
-  ].join("\t")
-  appendFileSync(historyPath(dir), `${line}\n`)
+  appendFileSync(historyPath(dir), `${sampleLine(sample)}\n`)
+  trimQuotaHistory(dir, now)
   return true
+}
+
+/** Descarta o que passou da retenção, reescrevendo o arquivo de forma atômica. */
+export function trimQuotaHistory(dir: string, now: number): number {
+  let text: string
+  try {
+    text = readFileSync(historyPath(dir), "utf8")
+  } catch {
+    return 0
+  }
+  const lines = text.split("\n").filter((line) => line.trim() !== "")
+  let samples = parseQuotaHistory(text)
+  const oldest = samples[0]
+  const tooOld = oldest !== undefined && now - oldest.at > KEEP_MS
+  const tooMany = lines.length > MAX_LINES
+  if (!tooOld && !tooMany) return 0
+
+  samples = samples.filter((sample) => now - sample.at <= KEEP_MS)
+  if (samples.length > MAX_LINES) samples = samples.slice(samples.length - MAX_LINES)
+  if (samples.length === lines.length) return 0
+  const temporary = `${historyPath(dir)}.trim`
+  writeFileSync(temporary, samples.length === 0 ? "" : `${samples.map(sampleLine).join("\n")}\n`)
+  renameSync(temporary, historyPath(dir))
+  return lines.length - samples.length
 }
 
 /** O endpoint /rate_limit não desconta do core; o TTL evita ruído. */

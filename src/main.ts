@@ -18,15 +18,15 @@ function minutesArg(): number {
 
 function renderGap(gap: Gap, now: number): string {
   const window = `${Math.round(gap.windowMs / 60_000)}min`
-  if (gap.note !== "") {
+  if (gap.samples === 0) {
     return `gh-spy gap ${window}: ${gap.note}`
   }
-  const share = gap.usedCore === 0 ? 0 : Math.round((gap.unattributed / gap.usedCore) * 100)
+  const share = gap.usedCore === 0 ? 0 : Math.round((gap.unattributedMax / gap.usedCore) * 100)
   const lines = [
-    `gh-spy gap ${window} · ${gap.samples} amostra(s)${gap.resetSeen ? " · contador zerou na janela" : ""}`,
+    `gh-spy gap ${window} · ${gap.samples} amostra(s) entre ${new Date(gap.from).toISOString()} e ${new Date(gap.to).toISOString()}`,
     `conta: ${gap.usedCore} REST (${gap.perMinute}/min) · ${gap.usedGraphql} GraphQL`,
     `shim:  ${gap.shimRest} REST · ${gap.shimGraphql} GraphQL`,
-    `sem explicação: ${gap.unattributed} REST (${share}%) — nenhum comando registrado cobre isso`,
+    `no máximo ${gap.unattributedMax} REST (${share}%) sem explicação — cada comando registrado custa uma unidade ou mais`,
   ]
   if (gap.callers.length > 0) {
     lines.push("quem passou pelo shim:")
@@ -35,6 +35,7 @@ function renderGap(gap: Gap, now: number): string {
       lines.push(`  ${caller.calls} chamada(s) · ${caller.rest} REST · ${who} · ${caller.cwd}`)
     }
   }
+  if (gap.note !== "") lines.push(`atenção: ${gap.note}`)
   lines.push(`medido em ${new Date(now).toISOString()}`)
   return lines.join("\n")
 }
@@ -64,12 +65,17 @@ if (process.argv[2] === "mcp") {
 } else if (process.argv[2] === "gap") {
   const dir = defaultLogDir()
   void probeQuota().then((quota) => {
-    writeQuota(dir, quota)
-    appendQuotaHistory(dir, quota)
-    const now = Date.now()
     const windowMs = minutesArg() * 60_000
+    const now = Date.now()
+    if (quota.error !== "") {
+      console.error(`gh-spy gap: consulta atual falhou (${quota.error}); o relatório abaixo é do histórico`)
+      process.exitCode = 1
+    } else {
+      writeQuota(dir, quota)
+      appendQuotaHistory(dir, quota)
+    }
     const events = readEvents(dir, now)
-    const gap = computeGap(readQuotaHistory(dir, now - windowMs), events.events, now, windowMs)
+    const gap = computeGap(readQuotaHistory(dir, now - windowMs), events.events, now, windowMs, events.truncated)
     console.log(renderGap(gap, now))
     if (events.error !== "") console.error(`gh-spy gap: ${events.error}`)
   })

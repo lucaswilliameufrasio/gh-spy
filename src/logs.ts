@@ -10,6 +10,8 @@ export interface SpyData {
   events: CallEvent[]
   sources: string[]
   error: string
+  /** Algum log foi lido só pelo fim: pode faltar chamada antiga. */
+  truncated: boolean
   quota?: Quota | null
 }
 
@@ -22,6 +24,7 @@ export function defaultLogDir(): string {
 export function readEvents(dir: string, now: number): SpyData {
   const events: CallEvent[] = []
   const sources: string[] = []
+  let truncated = false
 
   for (const name of ["calls.tsv", "calls.log"]) {
     const path = join(dir, name)
@@ -30,13 +33,14 @@ export function readEvents(dir: string, now: number): SpyData {
       text = readFileSync(path, "utf8")
     } catch (error) {
       if ((error as { code?: string }).code === "ENOENT") continue
-      return { events, sources, error: `não consegui ler ${path}: ${(error as Error).message}` }
+      return { events, sources, error: `não consegui ler ${path}: ${(error as Error).message}`, truncated }
     }
     const tail = text.length > TAIL_BYTES ? text.slice(text.length - TAIL_BYTES) : text
     const body = tail === text ? tail : tail.slice(tail.indexOf("\n") + 1)
+    if (tail !== text) truncated = true
     events.push(...parseLog(body, now))
     sources.push(path)
   }
 
-  return { events, sources, error: "" }
+  return { events, sources, error: "", truncated }
 }

@@ -153,7 +153,13 @@ export function ghSpyTools(dir: string): McpTool[] {
           appendQuotaHistory(dir, quota)
         }
         const events = readEvents(dir, now)
-        const gap = computeGap(readQuotaHistory(dir, now - 3_600_000), events.events, now, 3_600_000)
+        const gap = computeGap(
+          readQuotaHistory(dir, now - 3_600_000),
+          events.events,
+          now,
+          3_600_000,
+          events.truncated,
+        )
         return { ...quota, cached: quota === cached, gap }
       },
     },

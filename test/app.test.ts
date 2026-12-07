@@ -23,7 +23,7 @@ function event(overrides: Partial<CallEvent> = {}): CallEvent {
 }
 
 function data(...events: CallEvent[]): SpyData {
-  return { events, sources: ["/home/u/.local/state/gh-spy/calls.tsv"], error: "" }
+  return { events, sources: ["/home/u/.local/state/gh-spy/calls.tsv"], error: "", truncated: false }
 }
 
 function appWith(load: () => SpyData) {
@@ -102,13 +102,13 @@ test("o filtro reduz as origens", () => {
 })
 
 test("sem log, explica como instalar", () => {
-  const app = appWith(() => ({ events: [], sources: [], error: "" }))
+  const app = appWith(() => ({ events: [], sources: [], error: "", truncated: false }))
   app.settle()
   assert.match(app.screen().join("\n"), /Instale o shim/)
 })
 
 test("erro de leitura aparece na tela", () => {
-  const app = appWith(() => ({ events: [], sources: [], error: "não consegui ler /x" }))
+  const app = appWith(() => ({ events: [], sources: [], error: "não consegui ler /x", truncated: false }))
   app.settle()
   assert.match(app.screen().join("\n"), /não consegui ler/)
 })

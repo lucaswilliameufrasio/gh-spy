@@ -1,4 +1,10 @@
-/** Compara o consumo real da conta com o que o shim registrou: a diferença é quem não passa por aqui. */
+/**
+ * Compara o consumo real da conta com o que o shim registrou.
+ *
+ * Cada comando registrado custa uma unidade REST ou mais, então subtrair um por
+ * comando dá um limite superior: `unattributedMax` é o máximo que pode ter
+ * ficado sem explicação, não uma medida exata.
+ */
 import { costOf } from "./cost.ts"
 import type { CallEvent } from "./model.ts"
 import type { QuotaSample } from "./quota.ts"
@@ -14,40 +20,47 @@ export interface GapCaller {
 export interface Gap {
   windowMs: number
   samples: number
-  /** Unidades REST consumidas pela conta na janela. */
+  /** Primeira amostra usada, em ms. */
+  from: number
+  /** Última amostra usada, em ms. */
+  to: number
   usedCore: number
-  /** Unidades GraphQL consumidas pela conta na janela. */
   usedGraphql: number
-  /** Chamadas REST que passaram pelo shim. Cada uma custa uma unidade ou mais. */
+  /** Chamadas REST registradas dentro de [from, to]. */
   shimRest: number
-  /** Chamadas GraphQL que passaram pelo shim. */
+  /** Chamadas GraphQL registradas dentro de [from, to]. */
   shimGraphql: number
-  /** Unidades que nenhum comando registrado explica. */
-  unattributed: number
+  /** Limite superior do consumo que nenhum comando registrado explica. */
+  unattributedMax: number
   perMinute: number
-  /** O contador zerou dentro da janela; o cálculo usa a última amostra. */
+  /** O contador zerou dentro da janela em algum recurso. */
   resetSeen: boolean
+  /** O consumo anterior ao reinício não é contado: o total vira mínimo. */
+  resetGap: boolean
+  /** O log lido pode ter sido cortado e faltar comandos. */
+  logsTruncated: boolean
+  /** Hosts diferentes nas amostras: os contadores não são comparáveis. */
+  hostsMixed: boolean
   callers: GapCaller[]
   note: string
 }
 
 const MAX_CALLERS = 5
+const FUTURE_SLACK = 60_000
 
-function sumOf(events: readonly CallEvent[], now: number, windowMs: number, cost: "rest" | "graphql"): number {
-  const since = now - windowMs
+function between(events: readonly CallEvent[], from: number, to: number, cost: "rest" | "graphql"): number {
   let total = 0
   for (const event of events) {
-    if (event.at < since || event.at > now + 60_000) continue
+    if (event.at < from || event.at > to + FUTURE_SLACK) continue
     if (costOf(event.command) === cost) total += 1
   }
   return total
 }
 
-function callersOf(events: readonly CallEvent[], now: number, windowMs: number): GapCaller[] {
-  const since = now - windowMs
+function callersBetween(events: readonly CallEvent[], from: number, to: number): GapCaller[] {
   const map = new Map<string, GapCaller>()
   for (const event of events) {
-    if (event.at < since || event.at > now + 60_000) continue
+    if (event.at < from || event.at > to + FUTURE_SLACK) continue
     const key = `${event.session}\t${event.root}\t${event.cwd}`
     const current = map.get(key)
     const rest = costOf(event.command) === "rest" ? 1 : 0
@@ -61,74 +74,123 @@ function callersOf(events: readonly CallEvent[], now: number, windowMs: number):
   return [...map.values()].sort((a, b) => b.calls - a.calls).slice(0, MAX_CALLERS)
 }
 
+interface Delta {
+  used: number
+  resetSeen: boolean
+  resetGap: boolean
+}
+
+/** Soma o delta de um recurso respeitando o próprio reinício de janela. */
+function deltaOf(
+  samples: readonly QuotaSample[],
+  usedOf: (sample: QuotaSample) => number,
+  resetOf: (sample: QuotaSample) => number,
+): Delta {
+  let used = 0
+  let resetSeen = false
+  let resetGap = false
+  for (let index = 1; index < samples.length; index += 1) {
+    const previous = samples[index - 1]
+    const sample = samples[index]
+    if (previous === undefined || sample === undefined) continue
+    if (resetOf(previous) !== resetOf(sample)) {
+      resetSeen = true
+      resetGap = true
+      used += usedOf(sample)
+      continue
+    }
+    const step = usedOf(sample) - usedOf(previous)
+    if (step < 0) {
+      resetGap = true
+      used += usedOf(sample)
+      continue
+    }
+    used += step
+  }
+  return { used, resetSeen, resetGap }
+}
+
 export function computeGap(
   samples: readonly QuotaSample[],
   events: readonly CallEvent[],
   now: number,
   windowMs: number,
+  logsTruncated = false,
 ): Gap {
   const empty: Gap = {
     windowMs,
     samples: 0,
+    from: 0,
+    to: 0,
     usedCore: 0,
     usedGraphql: 0,
-    shimRest: sumOf(events, now, windowMs, "rest"),
-    shimGraphql: sumOf(events, now, windowMs, "graphql"),
-    unattributed: 0,
+    shimRest: 0,
+    shimGraphql: 0,
+    unattributedMax: 0,
     perMinute: 0,
     resetSeen: false,
-    callers: callersOf(events, now, windowMs),
+    resetGap: false,
+    logsTruncated,
+    hostsMixed: false,
+    callers: [],
     note: "sem amostras do /rate_limit nesta janela: rode `gh-spy sample` num timer",
   }
 
   const since = now - windowMs
   const inWindow = samples
-    .filter((sample) => sample.at >= since && sample.at <= now + 60_000)
+    .filter((sample) => sample.at >= since && sample.at <= now + FUTURE_SLACK)
     .sort((a, b) => a.at - b.at)
-  if (inWindow.length === 0) return empty
-
   const first = inWindow[0]
   const last = inWindow[inWindow.length - 1]
   if (first === undefined || last === undefined) return empty
-
-  let resetSeen = false
-  let usedCore = 0
-  let usedGraphql = 0
-  for (let index = 1; index < inWindow.length; index += 1) {
-    const previous = inWindow[index - 1]
-    const sample = inWindow[index]
-    if (previous === undefined || sample === undefined) continue
-    if (previous.resetAt !== sample.resetAt) {
-      resetSeen = true
-      usedCore += sample.usedCore
-      usedGraphql += sample.usedGraphql
-      continue
-    }
-    usedCore += Math.max(0, sample.usedCore - previous.usedCore)
-    usedGraphql += Math.max(0, sample.usedGraphql - previous.usedGraphql)
-  }
-  if (inWindow.length === 1 && !resetSeen) {
+  if (inWindow.length < 2) {
     return {
       ...empty,
       samples: 1,
-      callers: empty.callers,
+      from: first.at,
+      to: first.at,
+      callers: callersBetween(events, first.at, first.at),
       note: "uma amostra só: a diferença precisa de duas para aparecer",
     }
   }
 
-  const unattributed = Math.max(0, usedCore - empty.shimRest)
-  const minutes = Math.max(1, windowMs / 60_000)
+  const core = deltaOf(inWindow, (sample) => sample.usedCore, (sample) => sample.resetCore)
+  const graphql = deltaOf(inWindow, (sample) => sample.usedGraphql, (sample) => sample.resetGraphql)
+  const hosts = new Set(inWindow.map((sample) => sample.host).filter((host) => host !== ""))
+  const hostsMixed = hosts.size > 1
+  const from = first.at
+  const to = last.at
+  const shimRest = between(events, from, to, "rest")
+  const shimGraphql = between(events, from, to, "graphql")
+  const minutes = Math.max(1, (to - from) / 60_000)
+
+  const notes: string[] = []
+  if (core.resetGap || graphql.resetGap) {
+    notes.push("o contador reiniciou na janela: o consumo anterior ao reinício não entra na soma")
+  }
+  if (hostsMixed) {
+    notes.push("amostras de hosts diferentes: os contadores não são comparáveis")
+  }
+  if (logsTruncated) {
+    notes.push("o log lido foi cortado: pode faltar comando e o 'sem explicação' ficar alto")
+  }
+
   return {
     windowMs,
     samples: inWindow.length,
-    usedCore,
-    usedGraphql,
-    shimRest: empty.shimRest,
-    shimGraphql: empty.shimGraphql,
-    unattributed,
-    perMinute: Math.round((usedCore / minutes) * 10) / 10,
-    resetSeen,
-    callers: empty.callers,
-    note: "",
+    from,
+    to,
+    usedCore: core.used,
+    usedGraphql: graphql.used,
+    shimRest,
+    shimGraphql,
+    unattributedMax: Math.max(0, core.used - shimRest),
+    perMinute: Math.round((core.used / minutes) * 10) / 10,
+    resetSeen: core.resetSeen || graphql.resetSeen,
+    resetGap: core.resetGap || graphql.resetGap,
+    logsTruncated,
+    hostsMixed,
+    callers: callersBetween(events, from, to),
+    note: notes.join("; "),
   }
 }

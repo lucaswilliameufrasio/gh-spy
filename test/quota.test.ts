@@ -36,14 +36,24 @@ test("cache respeita o TTL e sobrevive a arquivo ruim", () => {
   assert.equal(readQuota(join(dir, "nao-existe"), 1), null)
 })
 
-test("histórico ignora linha torta e lê as cinco colunas", () => {
-  const text = ["1\t10\t2\t4990\t99", "lixo", "2\tabc\t0\t0\t0", "3\t20\t4\t4980\t99000"].join("\n")
+test("histórico ignora linha torta e lê as colunas novas", () => {
+  const text = ["1\t10\t2\t4990\t99", "lixo", "2\tabc\t0\t0\t0", "3\t20\t4\t4980\t99000\t99001\tghe.x"].join("\n")
   const samples = parseQuotaHistory(text)
   assert.equal(samples.length, 2)
-  assert.deepEqual(samples[1], { at: 3, usedCore: 20, usedGraphql: 4, remainingCore: 4980, resetAt: 99000 })
+  assert.deepEqual(samples[0], {
+    at: 1,
+    usedCore: 10,
+    usedGraphql: 2,
+    remainingCore: 4990,
+    resetCore: 99,
+    resetGraphql: 99,
+    host: "",
+  })
+  assert.equal(samples[1]?.resetGraphql, 99001)
+  assert.equal(samples[1]?.host, "ghe.x")
 })
 
-test("append grava uma vez e ignora repetição sem mudança em dez segundos", () => {
+test("append grava uma vez e ignora repetição idêntica", () => {
   const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-"))
   const quota = parseRateLimit(SAMPLE, 10_000)
   assert.equal(appendQuotaHistory(dir, quota, 10_000), true)
@@ -54,6 +64,27 @@ test("append grava uma vez e ignora repetição sem mudança em dez segundos", (
   moved.core.used = 3800
   assert.equal(appendQuotaHistory(dir, moved, 20_000), true)
   assert.equal(readQuotaHistory(dir, 0)[1]?.usedCore, 3800)
+})
+
+test("mudança só no GraphQL gera amostra nova", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-gql-"))
+  const quota = parseRateLimit(SAMPLE, 10_000)
+  assert.equal(appendQuotaHistory(dir, quota, 10_000), true)
+  const moved = parseRateLimit(SAMPLE, 11_000)
+  if (moved.graphql !== null) moved.graphql.used = 4200
+  assert.equal(appendQuotaHistory(dir, moved, 11_000), true)
+  assert.equal(readQuotaHistory(dir, 0).length, 2)
+})
+
+test("retenção descarta amostra fora da janela de sete dias", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-trim-"))
+  const quota = parseRateLimit(SAMPLE, 10_000)
+  const week = 7 * 24 * 60 * 60 * 1000
+  assert.equal(appendQuotaHistory(dir, quota, 10_000), true)
+  const later = parseRateLimit(SAMPLE, 20_000)
+  later.core.used = 3800
+  assert.equal(appendQuotaHistory(dir, later, 10_000 + week + 1000), true)
+  assert.equal(readQuotaHistory(dir, 0).length, 1)
 })
 
 test("append não grava amostra com erro", () => {
