@@ -1,0 +1,197 @@
+#!/bin/sh
+# gh-spy: registra a chamada, aplica o orçamento por sessão e executa o gh real.
+# O log/orçamento nunca derrubam o gh: qualquer falha aqui libera a chamada.
+# Limites: ~/.config/gh-spy/limites.tsv (padrao, global, sessão ou processo).
+# Remover: rm ~/.local/bin/gh
+real=${GH_SPY_REAL:-/usr/bin/gh}
+dir=${GH_SPY_DIR:-$HOME/.local/state/gh-spy}
+log=$dir/calls.tsv
+limits=${GH_SPY_LIMITS:-$HOME/.config/gh-spy/limites.tsv}
+
+deny=0
+deny_msg=""
+
+mkdir -p "$dir/budget" "$dir" 2>/dev/null
+
+{
+  now=$(date +%s)
+  cwd=$(readlink -f "/proc/$PPID/cwd" 2>/dev/null)
+
+  cmd=$1
+  if [ -n "${2:-}" ]; then
+    case "$2" in
+      -*) ;;
+      *) cmd="$cmd $2" ;;
+    esac
+  fi
+
+  kind=other
+  case "$1" in
+    help | completion | --version | -v) kind=other ;;
+    api)
+      if [ "${2:-}" = "graphql" ]; then kind=graphql; else kind=rest; fi
+      ;;
+    search) kind=graphql ;;
+    pr | issue)
+      case "${2:-}" in
+        view | list | status) kind=graphql ;;
+        *) kind=rest ;;
+      esac
+      ;;
+    repo)
+      if [ "${2:-}" = "view" ]; then kind=graphql; else kind=rest; fi
+      ;;
+    "") kind=other ;;
+    *) kind=rest ;;
+  esac
+
+  pid=$PPID
+  root=""
+  steps=0
+  while [ "$pid" -gt 1 ] 2>/dev/null && [ "$steps" -lt 10 ]; do
+    name=""
+    parent=""
+    while read -r key value; do
+      case "$key" in
+        Name:) name=${value# } ;;
+        PPid:) parent=${value# } ;;
+      esac
+    done < "/proc/$pid/status" 2>/dev/null
+    [ -z "$name" ] && break
+    case "${name%-pty}" in
+      opencode|claude|codex|grok|agy|droid|devin|gemini|pi)
+        root="${name%-pty}:$pid"
+        break
+        ;;
+    esac
+    pid=$parent
+    steps=$((steps + 1))
+  done
+  [ -z "$root" ] && root="shell:$PPID"
+
+  session=${OPENCODE_SESSION_ID:-${CLAUDE_SESSION_ID:-}}
+  who=${session:-$root}
+
+  s_limit=0
+  s_win=60
+  r_limit=0
+  r_win=60
+  d_limit=0
+  d_win=60
+  g_limit=0
+  g_win=60
+  rest_limit=0
+  rest_win=60
+  gql_limit=0
+  gql_win=60
+  if [ -r "$limits" ]; then
+    while read -r key l w; do
+      case "$key" in
+        '' | '#'*) continue ;;
+      esac
+      case "$key" in
+        global) g_limit=$l; g_win=$w ;;
+        padrao) d_limit=$l; d_win=$w ;;
+        rest) rest_limit=$l; rest_win=$w ;;
+        graphql) gql_limit=$l; gql_win=$w ;;
+        "$session") s_limit=$l; s_win=$w ;;
+        "$root") r_limit=$l; r_win=$w ;;
+      esac
+    done < "$limits"
+  fi
+
+  if [ "$s_limit" -gt 0 ] 2>/dev/null; then
+    limit=$s_limit
+    window=$s_win
+  elif [ "$r_limit" -gt 0 ] 2>/dev/null; then
+    limit=$r_limit
+    window=$r_win
+  else
+    limit=$d_limit
+    window=$d_win
+  fi
+  [ "$window" -gt 0 ] 2>/dev/null || window=60
+
+  peek() {
+    cap=$1
+    win=$2
+    key=$3
+    tag=$4
+    [ "$cap" -gt 0 ] 2>/dev/null || return 0
+    [ "$win" -gt 0 ] 2>/dev/null || win=60
+    start=$((now - now % (win * 60)))
+    file="$dir/budget/$start-$win-$key.count"
+    count=$(cat "$file" 2>/dev/null)
+    case "$count" in
+      '' | *[!0-9]*) count=0 ;;
+    esac
+    if [ "$count" -ge "$cap" ]; then
+      release=$((start + win * 60))
+      printf 'orçamento de %s chamadas/%smin esgotado para %s; libera em %ss' \
+        "$cap" "$win" "$tag" "$((release - now))"
+      return 1
+    fi
+    return 0
+  }
+
+  bump() {
+    cap=$1
+    win=$2
+    key=$3
+    [ "$cap" -gt 0 ] 2>/dev/null || return 0
+    [ "$win" -gt 0 ] 2>/dev/null || win=60
+    start=$((now - now % (win * 60)))
+    file="$dir/budget/$start-$win-$key.count"
+    count=$(cat "$file" 2>/dev/null)
+    case "$count" in
+      '' | *[!0-9]*) count=0 ;;
+    esac
+    printf '%s\n' "$((count + 1))" > "$file"
+    return 0
+  }
+
+  own_key=$(printf '%s' "$who" | tr -c 'A-Za-z0-9_.:-' '_')
+
+  msg=$(peek "$g_limit" "$g_win" global "global") || {
+    deny=1
+    deny_msg=$msg
+  }
+  if [ "$deny" -eq 0 ]; then
+    msg=$(peek "$limit" "$window" "$own_key" "$who") || {
+      deny=1
+      deny_msg=$msg
+    }
+  fi
+  if [ "$deny" -eq 0 ] && [ "$kind" != "other" ]; then
+    if [ "$kind" = "rest" ]; then
+      kind_cap=$rest_limit
+      kind_win=$rest_win
+    else
+      kind_cap=$gql_limit
+      kind_win=$gql_win
+    fi
+    msg=$(peek "$kind_cap" "$kind_win" "$kind" "$kind") || {
+      deny=1
+      deny_msg=$msg
+    }
+  fi
+  if [ "$deny" -eq 0 ]; then
+    bump "$g_limit" "$g_win" global
+    bump "$limit" "$window" "$own_key"
+    if [ "$kind" = "rest" ]; then bump "$rest_limit" "$rest_win" rest; fi
+    if [ "$kind" = "graphql" ]; then bump "$gql_limit" "$gql_win" graphql; fi
+  fi
+
+  if [ "$deny" -eq 1 ]; then
+    printf '@%s\t%s\t%s\t%s\t!denied %s\n' "$now" "$session" "$root" "$cwd" "$cmd" >> "$log"
+  else
+    printf '@%s\t%s\t%s\t%s\t%s\n' "$now" "$session" "$root" "$cwd" "$cmd" >> "$log"
+  fi
+} 2>/dev/null
+
+if [ "$deny" -eq 1 ]; then
+  printf 'gh-spy: %s\n' "$deny_msg" >&2
+  exit 1
+fi
+
+exec "$real" "$@"
