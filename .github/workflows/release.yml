@@ -1,7 +1,11 @@
 name: Release
 
+# Push em main: se o package.json traz uma versão sem tag, o workflow cria a
+# tag e publica o release. Push de tag: publica direto.
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
 
@@ -10,7 +14,7 @@ permissions:
 
 jobs:
   release:
-    uses: lucaswilliameufrasio/release-workflows/.github/workflows/node-release.yml@v1
+    uses: lucaswilliameufrasio/release-workflows/.github/workflows/node-tag-release.yml@v1
     with:
       tool: gh-spy
       binary: gh-spy-bin
