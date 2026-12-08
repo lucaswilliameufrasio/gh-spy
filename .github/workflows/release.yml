@@ -1,0 +1,16 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: lucaswilliameufrasio/release-workflows/.github/workflows/node-release.yml@v1
+    with:
+      tool: gh-spy
+      binary: gh-spy-bin
