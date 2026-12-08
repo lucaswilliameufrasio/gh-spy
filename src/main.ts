@@ -8,7 +8,7 @@ import { serveMcp } from "./mcp.ts"
 import { appendQuotaHistory, probeQuota, readQuota, readQuotaHistoryResult, writeQuota } from "./quota.ts"
 import { ghSpyTools } from "./tools.ts"
 
-const VERSION = "0.1.0"
+import { VERSION } from "./version.ts"
 
 const HELP = `gh-spy — quem gasta a cota do gh
 
