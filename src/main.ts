@@ -8,6 +8,28 @@ import { serveMcp } from "./mcp.ts"
 import { appendQuotaHistory, probeQuota, readQuota, readQuotaHistoryResult, writeQuota } from "./quota.ts"
 import { ghSpyTools } from "./tools.ts"
 
+const VERSION = "0.1.0"
+
+const HELP = `gh-spy — quem gasta a cota do gh
+
+uso:
+  gh-spy                    abre o painel
+  gh-spy sample             lê a cota do GitHub e grava a amostra
+  gh-spy gap [--minutes=N]  consumo sem explicação (padrão 60)
+  gh-spy mcp                servidor MCP (stdio, somente leitura)
+  gh-spy --version          mostra a versão
+  gh-spy --help             mostra esta ajuda`
+
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  console.log(HELP)
+  process.exit(0)
+}
+
+if (process.argv.includes("--version") || process.argv.includes("-v")) {
+  console.log(`gh-spy ${VERSION}`)
+  process.exit(0)
+}
+
 function minutesArg(): number {
   const raw = process.argv.find((arg) => arg.startsWith("--minutes="))
   if (raw === undefined) return 60
@@ -38,11 +60,6 @@ function renderGap(gap: Gap, now: number): string {
   if (gap.note !== "") lines.push(`atenção: ${gap.note}`)
   lines.push(`medido em ${new Date(now).toISOString()}`)
   return lines.join("\n")
-}
-
-if (process.argv.includes("--version") || process.argv.includes("-v")) {
-  console.log("gh-spy 0.1.0")
-  process.exit(0)
 }
 
 if (process.argv[2] === "mcp") {
