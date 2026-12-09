@@ -208,15 +208,6 @@ export function computeGap(
       note: notes.join("; "),
     }
   }
-  if (logsTruncated) {
-    notes.push("o log lido foi cortado: pode faltar comando e o 'sem explicação' ficar alto")
-  }
-  if (logsError !== "") {
-    notes.push(logsError)
-  }
-  if (historyError !== "") {
-    notes.push(historyError)
-  }
 
   return {
     windowMs,
