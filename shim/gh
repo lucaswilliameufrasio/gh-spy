@@ -24,6 +24,75 @@ mkdir -p "$dir/budget" "$dir" 2>/dev/null
       *) cmd="$cmd $2" ;;
     esac
   fi
+  # `gh api --paginate /repos/x/actions/runs` esconde o caminho atrás das
+  # flags; registrar o caminho mostra o endpoint sem corpo nem token.
+  if [ "$1" = "api" ]; then
+    cmd="api"
+    skip=0
+    dashdash=0
+    first=1
+    for arg in "$@"; do
+      if [ "$first" = "1" ]; then
+        first=0
+        continue
+      fi
+      if [ "$skip" = "1" ]; then
+        skip=0
+        continue
+      fi
+      if [ "$dashdash" = "0" ]; then
+        case "$arg" in
+          --) dashdash=1; continue ;;
+          --method=* | --input=* | --header=* | --field=* | --raw-field=* | --jq=* | --template=* | --hostname=* | --cache=*) continue ;;
+          --method | --input | -X | -f | -F | --field | --raw-field | -H | --header | --hostname | -q | --jq | -t | --template | --cache)
+            # Flag que recebe valor: o próximo argumento é valor, não endpoint.
+            skip=1
+            continue
+            ;;
+          -*) continue ;;
+        esac
+      fi
+      path=${arg%%\?*}
+      if [ "$path" = "graphql" ]; then
+        cmd="api graphql"
+        break
+      fi
+      candidate=${path#/}
+      case "$path" in
+        /*) ;;
+        *) case "$candidate" in */*) ;; *) continue ;; esac ;;
+      esac
+      case "$candidate" in
+        '' | *[!A-Za-z0-9._~/-]*) continue ;;
+      esac
+      # Só raízes de endpoint conhecidas: valor de flag desconhecida (um
+      # caminho de arquivo, por exemplo) não vira endpoint no log.
+      seg1=${candidate%%/*}
+      case "$seg1" in
+        repos | orgs | users | user | search | app | apps | rate_limit | graphql | notifications | gists | installations | installation | events | enterprises | marketplace_listing | teams | actions | issues | pulls | hooks | codespaces | licenses | scim | meta | zen) ;;
+        *) continue ;;
+      esac
+      # Até quatro segmentos: identifica o endpoint sem carregar IDs profundos.
+      depth=0
+      rest=$candidate
+      kept=""
+      while [ -n "$rest" ]; do
+        seg=${rest%%/*}
+        kept="$kept/$seg"
+        depth=$((depth + 1))
+        if [ "$depth" -ge 4 ]; then
+          break
+        fi
+        case "$rest" in
+          */*) rest=${rest#*/} ;;
+          *) break ;;
+        esac
+      done
+      cmd="api $kept"
+      break
+    done
+    cmd=$(printf '%s' "$cmd" | tr -d '\t\r\n' | cut -c1-120)
+  fi
 
   kind=other
   case "$1" in
