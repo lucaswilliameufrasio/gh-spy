@@ -118,9 +118,16 @@ test("hosts diferentes avisam que os contadores não são comparáveis", () => {
 })
 
 test("log truncado entra no aviso do relatório", () => {
-  const gap = computeGap([sample(NOW - 1000, 10), sample(NOW, 20)], [], NOW, HOUR, { logsTruncated: true })
+  const gap = computeGap([sample(NOW - 1000, 10), sample(NOW, 20)], [], NOW, HOUR, {
+    logsTruncated: true,
+    logsError: "erro do log",
+    historyError: "erro do histórico",
+  })
   assert.equal(gap.logsTruncated, true)
   assert.match(gap.note, /cortado/)
+  for (const aviso of ["cortado", "erro do log", "erro do histórico"]) {
+    assert.equal(gap.note.split(aviso).length - 1, 1, `${aviso} repetido: ${gap.note}`)
+  }
 })
 
 test("lista no máximo cinco chamadores, do que mais chamou para o que menos chamou", () => {

@@ -2,10 +2,11 @@
 import { runApp } from "tui"
 
 import { createGhSpy } from "./app.ts"
-import { computeGap, type Gap } from "./gap.ts"
+import { computeGap } from "./gap.ts"
 import { defaultLogDir, readEvents } from "./logs.ts"
 import { serveMcp } from "./mcp.ts"
 import { appendQuotaHistory, probeQuota, readQuota, readQuotaHistoryResult, writeQuota } from "./quota.ts"
+import { renderGap } from "./render.ts"
 import { ghSpyTools } from "./tools.ts"
 
 import { VERSION } from "./version.ts"
@@ -36,30 +37,6 @@ function minutesArg(): number {
   const value = Number(raw.slice("--minutes=".length))
   if (!Number.isFinite(value) || value < 1 || value > 24 * 60) return 60
   return Math.round(value)
-}
-
-function renderGap(gap: Gap, now: number): string {
-  const window = `${Math.round(gap.windowMs / 60_000)}min`
-  if (gap.samples === 0) {
-    return `gh-spy gap ${window}: ${gap.note}`
-  }
-  const share = gap.usedCore === 0 ? 0 : Math.round((gap.unattributedMax / gap.usedCore) * 100)
-  const lines = [
-    `gh-spy gap ${window} · ${gap.samples} amostra(s) entre ${new Date(gap.from).toISOString()} e ${new Date(gap.to).toISOString()}`,
-    `conta: ${gap.usedCore} REST (${gap.perMinute}/min) · ${gap.usedGraphql} GraphQL`,
-    `shim:  ${gap.shimRest} REST · ${gap.shimGraphql} GraphQL`,
-    `${gap.resetGap ? "pelo menos" : "aproximadamente"} ${gap.unattributedMax} REST (${share}%) sem explicação — cada comando registrado custa uma unidade ou mais`,
-  ]
-  if (gap.callers.length > 0) {
-    lines.push("quem passou pelo shim:")
-    for (const caller of gap.callers) {
-      const who = caller.session === "" ? caller.root : caller.session
-      lines.push(`  ${caller.calls} chamada(s) · ${caller.rest} REST · ${who} · ${caller.cwd}`)
-    }
-  }
-  if (gap.note !== "") lines.push(`atenção: ${gap.note}`)
-  lines.push(`medido em ${new Date(now).toISOString()}`)
-  return lines.join("\n")
 }
 
 if (process.argv[2] === "mcp") {
