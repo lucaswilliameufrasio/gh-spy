@@ -206,8 +206,12 @@ function sampleLine(sample: QuotaSample): string {
  */
 export function appendQuotaHistory(dir: string, quota: Quota, now = Date.now()): boolean {
   if (quota.error !== "" || quota.core.limit === 0) return false
+  // A amostra vale pelo instante da consulta: duas consultas concorrentes podem
+  // terminar (e gravar) fora de ordem, e uma resposta antiga gravada por último
+  // pareceria uma queda do contador.
+  const at = Number.isFinite(quota.fetchedAt) && quota.fetchedAt > 0 ? quota.fetchedAt : now
   const sample: QuotaSample = {
-    at: now,
+    at,
     usedCore: quota.core.used,
     usedGraphql: quota.graphql?.used ?? 0,
     remainingCore: quota.core.remaining,
@@ -217,9 +221,12 @@ export function appendQuotaHistory(dir: string, quota: Quota, now = Date.now()):
   }
   rotateQuotaHistory(dir, now)
   const last = lastQuotaSample(dir)
+  // Resposta anterior à última amostra já registrada não é comparável: descartá-la
+  // evita que deltaOf leia a queda como reinício e some o valor absoluto de novo.
+  if (last !== null && sample.at <= last.at) return false
   if (
     last !== null &&
-    now - last.at < HEARTBEAT_MS &&
+    sample.at - last.at < HEARTBEAT_MS &&
     last.usedCore === sample.usedCore &&
     last.usedGraphql === sample.usedGraphql &&
     last.resetCore === sample.resetCore &&

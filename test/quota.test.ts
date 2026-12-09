@@ -110,11 +110,38 @@ test("leitura do histórico inclui o arquivo rotacionado", () => {
 
 test("sem mudança, ainda grava uma amostra de tempos em tempos", () => {
   const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-heartbeat-"))
-  const quota = parseRateLimit(SAMPLE, 10_000)
-  assert.equal(appendQuotaHistory(dir, quota, 10_000), true)
-  assert.equal(appendQuotaHistory(dir, quota, 20_000), false)
-  assert.equal(appendQuotaHistory(dir, quota, 45_000), true)
+  assert.equal(appendQuotaHistory(dir, parseRateLimit(SAMPLE, 10_000), 10_000), true)
+  assert.equal(appendQuotaHistory(dir, parseRateLimit(SAMPLE, 20_000), 20_000), false)
+  assert.equal(appendQuotaHistory(dir, parseRateLimit(SAMPLE, 45_000), 45_000), true)
   assert.equal(readQuotaHistory(dir, 0).length, 2)
+})
+
+test("a amostra usa o instante da consulta, não o da gravação", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-query-at-"))
+  assert.equal(appendQuotaHistory(dir, parseRateLimit(SAMPLE, 10_000), 50_000), true)
+  assert.deepEqual(
+    readQuotaHistory(dir, 0).map((sample) => sample.at),
+    [10_000],
+  )
+})
+
+test("resposta de consulta antiga gravada depois não infla o consumo", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gh-spy-history-out-of-order-"))
+  const newer = parseRateLimit(SAMPLE, 30_000)
+  newer.core.used = 400
+  assert.equal(appendQuotaHistory(dir, newer, 30_000), true)
+
+  // Uma consulta iniciada antes terminou depois: gravá-la pareceria um reinício.
+  const stale = parseRateLimit(SAMPLE, 20_000)
+  stale.core.used = 300
+  assert.equal(appendQuotaHistory(dir, stale, 40_000), false)
+
+  const history = readQuotaHistory(dir, 0)
+  assert.deepEqual(
+    history.map((sample) => sample.at),
+    [30_000],
+  )
+  assert.equal(history[0]?.usedCore, 400)
 })
 
 test("rotação espera o lock de outro processo e vence lock velho", () => {
