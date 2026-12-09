@@ -73,8 +73,10 @@ de 5 min no `quota.json` para não virar ruído. O painel mostra `restam core/li
 REST (`core`) e GraphQL têm cotas separadas: esgotar `core` ainda deixa
 `gh pr view/list` funcionando, porque eles usam GraphQL.
 
-Só o subcomando é registrado (`pr view`, `api graphql`), nunca argumentos,
-corpos de PR ou tokens.
+Só o subcomando é registrado (`pr view`, `api graphql`), nunca corpos de PR,
+cabeçalhos ou tokens. A exceção é `api`: o caminho entra
+(`api /repos/x/actions/runs`) porque sem ele não dá para saber qual endpoint
+está gastando a cota.
 
 O painel também lê o formato antigo `calls.log`
 (`HH:MM:SS \t comando \t origem`), então dados de um shim anterior continuam
